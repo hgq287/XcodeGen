@@ -380,6 +380,26 @@ class ProjectGeneratorTests: XCTestCase {
                 try expect(targetConfig1.buildSettings["ASSETCATALOG_COMPILER_APPICON_NAME"]?.stringValue) == "AppIcon"
                 try expect(targetConfig1.buildSettings["CODE_SIGN_IDENTITY"]?.stringValue) == "iPhone Developer"
             }
+
+            $0.it("supportedDestinations applies per-platform deployment targets") {
+                let target = try Target(name: "Target", jsonDictionary: [
+                    "type": "application",
+                    "supportedDestinations": ["iOS", "macOS"],
+                    "deploymentTarget": [
+                        "iOS": "18.0",
+                        "macOS": "15.0",
+                        "tvOS": "17.0",
+                    ],
+                ])
+                let project = Project(name: "", targets: [target])
+
+                let pbxProject = try project.generatePbxProj()
+                let targetConfig = try unwrap(pbxProject.nativeTargets.first?.buildConfigurationList?.buildConfigurations.first)
+
+                try expect(targetConfig.buildSettings["IPHONEOS_DEPLOYMENT_TARGET"]?.stringValue) == "18.0"
+                try expect(targetConfig.buildSettings["MACOSX_DEPLOYMENT_TARGET"]?.stringValue) == "15.0"
+                try expect(targetConfig.buildSettings["TVOS_DEPLOYMENT_TARGET"]).beNil()
+            }
             
             $0.it("supportedDestinations merges settings - iOS, visionOS") {
                 let target = Target(name: "Target", type: .application, platform: .auto, supportedDestinations: [.visionOS, .iOS])
@@ -1252,7 +1272,57 @@ class ProjectGeneratorTests: XCTestCase {
                     dependencies: [Dependency(type: .target, reference: implicitlyRequiresObjCLinking.name)]
                 )
 
-                let targets = [requiresObjCLinking, doesntRequireObjCLinking, implicitlyRequiresObjCLinking, framework, app1, app2, app3]
+                let staticFramework = Target(
+                    name: "staticFramework",
+                    type: .staticFramework,
+                    platform: .iOS
+                )
+                let machOStaticFramework = Target(
+                    name: "machOStaticFramework",
+                    type: .framework,
+                    platform: .iOS,
+                    settings: Settings(buildSettings: ["MACH_O_TYPE": "staticlib"])
+                )
+                let staticFrameworkOptOut = Target(
+                    name: "staticFrameworkOptOut",
+                    type: .staticFramework,
+                    platform: .iOS,
+                    requiresObjCLinking: false
+                )
+                let dynamicFramework = Target(
+                    name: "dynamicFramework",
+                    type: .framework,
+                    platform: .iOS
+                )
+                let app4 = Target(
+                    name: "app4",
+                    type: .application,
+                    platform: .iOS,
+                    dependencies: [Dependency(type: .target, reference: staticFramework.name)]
+                )
+                let app5 = Target(
+                    name: "app5",
+                    type: .application,
+                    platform: .iOS,
+                    dependencies: [Dependency(type: .target, reference: machOStaticFramework.name)]
+                )
+                let app6 = Target(
+                    name: "app6",
+                    type: .application,
+                    platform: .iOS,
+                    dependencies: [Dependency(type: .target, reference: staticFrameworkOptOut.name)]
+                )
+                let app7 = Target(
+                    name: "app7",
+                    type: .application,
+                    platform: .iOS,
+                    dependencies: [Dependency(type: .target, reference: dynamicFramework.name)]
+                )
+
+                let targets = [
+                    requiresObjCLinking, doesntRequireObjCLinking, implicitlyRequiresObjCLinking, framework, app1, app2, app3,
+                    staticFramework, machOStaticFramework, staticFrameworkOptOut, dynamicFramework, app4, app5, app6, app7,
+                ]
 
                 let project = Project(
                     basePath: fixturePath + "TestProject",
@@ -1282,6 +1352,42 @@ class ProjectGeneratorTests: XCTestCase {
                 try expect(app1OtherLinkerSettings.contains("-ObjC")) == true
                 try expect(app2OtherLinkerSettings.contains("-ObjC")) == false
                 try expect(app3OtherLinkerSettings.contains("-ObjC")) == true
+                let app4OtherLinkerSettings = try buildSettings(for: app4)["OTHER_LDFLAGS"]?.arrayValue ?? []
+                let app5OtherLinkerSettings = try buildSettings(for: app5)["OTHER_LDFLAGS"]?.arrayValue ?? []
+                let app6OtherLinkerSettings = try buildSettings(for: app6)["OTHER_LDFLAGS"]?.arrayValue ?? []
+                let app7OtherLinkerSettings = try buildSettings(for: app7)["OTHER_LDFLAGS"]?.arrayValue ?? []
+
+                try expect(app4OtherLinkerSettings.contains("-ObjC")) == true
+                try expect(app5OtherLinkerSettings.contains("-ObjC")) == true
+                try expect(app6OtherLinkerSettings.contains("-ObjC")) == false
+                try expect(app7OtherLinkerSettings.contains("-ObjC")) == false
+            }
+
+            $0.it("sets -ObjC for targets that depend on a static framework in an external project") {
+                let externalPath = try Path.uniqueTemporary()
+                defer { try? externalPath.delete() }
+
+                let externalProject = Project(
+                    basePath: externalPath,
+                    name: "ExternalProject",
+                    targets: [Target(name: "ExternalStaticFramework", type: .staticFramework, platform: .iOS)]
+                )
+                let xcodeProject = try ProjectGenerator(project: externalProject).generateXcodeProject(userName: "someUser")
+                try FileWriter(project: externalProject).writeXcodeProject(xcodeProject)
+
+                var target = app
+                target.dependencies = [Dependency(type: .target, reference: "ExternalProject/ExternalStaticFramework")]
+                let project = Project(
+                    name: "test",
+                    targets: [target],
+                    projectReferences: [
+                        ProjectReference(name: "ExternalProject", path: (externalPath + "ExternalProject.xcodeproj").string),
+                    ]
+                )
+
+                let pbxProj = try project.generatePbxProj()
+                let buildConfig = try unwrap(pbxProj.targets(named: target.name).first?.buildConfigurationList?.buildConfigurations.first)
+                try expect(buildConfig.buildSettings["OTHER_LDFLAGS"]?.arrayValue?.contains("-ObjC") ?? false) == true
             }
             
             $0.it("filter sources with inferDestinationFiltersByPath") {
@@ -1516,6 +1622,7 @@ class ProjectGeneratorTests: XCTestCase {
                         fileType: .type("sourcecode.swift"),
                         action: .script("do thing"),
                         name: "My Rule",
+                        inputFiles: ["$(SRCROOT)/Source File.swift", "$(DERIVED_FILE_DIR)/Generated.swift"],
                         outputFiles: ["file1.swift", "file2.swift"],
                         outputFilesCompilerFlags: ["--zee", "--bee"]
                     ),
@@ -1523,16 +1630,23 @@ class ProjectGeneratorTests: XCTestCase {
                         fileType: .pattern("*.plist"),
                         action: .compilerSpec("com.apple.build-tasks.copy-plist-file")
                     ),
+                    BuildRule(
+                        fileType: .pattern("*.metal"),
+                        action: .compilerSpec("com.apple.compilers.metal"),
+                        inputFiles: []
+                    ),
                 ]
                 let pbxProject = try scriptSpec.generatePbxProj()
 
                 let buildRules = pbxProject.buildRules
-                try expect(buildRules.count) == 2
+                try expect(buildRules.count) == 3
                 let first = buildRules.first { $0.name == "My Rule" }!
-                let second = buildRules.first { $0.name != "My Rule" }!
+                let second = buildRules.first { $0.filePatterns == "*.plist" }!
+                let third = buildRules.first { $0.filePatterns == "*.metal" }!
 
                 try expect(first.name) == "My Rule"
                 try expect(first.isEditable) == true
+                try expect(first.inputFiles) == ["$(SRCROOT)/Source File.swift", "$(DERIVED_FILE_DIR)/Generated.swift"]
                 try expect(first.outputFiles) == ["file1.swift", "file2.swift"]
                 try expect(first.outputFilesCompilerFlags) == ["--zee", "--bee"]
                 try expect(first.script) == "do thing"
@@ -1545,8 +1659,11 @@ class ProjectGeneratorTests: XCTestCase {
                 try expect(second.filePatterns) == "*.plist"
                 try expect(second.compilerSpec) == "com.apple.build-tasks.copy-plist-file"
                 try expect(second.script).beNil()
+                try expect(second.inputFiles).beNil()
                 try expect(second.outputFiles) == []
                 try expect(second.outputFilesCompilerFlags) == []
+
+                try expect(third.inputFiles) == []
             }
 
             $0.it("generates dependency build file settings") {

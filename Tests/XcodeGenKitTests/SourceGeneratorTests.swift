@@ -36,7 +36,7 @@ class SourceGeneratorTests: XCTestCase {
                     }
                 }
 
-                let files = getFiles(yaml, path: directoryPath).filter { $0.extension != nil }
+                let files = getFiles(yaml, path: directoryPath).filter { $0.extension != nil || $0.lastComponent.hasPrefix(".") }
                 for file in files {
                     try file.parent().mkpath()
                     try file.write("")
@@ -84,6 +84,81 @@ class SourceGeneratorTests: XCTestCase {
                 try pbxProj.expectFile(paths: ["Sources", "A", "C2.0", "c.swift"], buildPhase: .sources)
             }
 
+            $0.it("generates a single parent for groups when a source is the base path") {
+                let directories = """
+                Module:
+                  - Extension:
+                    - a.swift
+                  - Model:
+                    - b.swift
+                  - c.swift
+                """
+                try createDirectories(directories)
+
+                let target = Target(name: "Module", type: .framework, platform: .iOS, sources: ["../Module"])
+                let project = Project(basePath: directoryPath + "Module", name: "Module", targets: [target])
+
+                let generator = PBXProjGenerator(project: project, projectDirectory: directoryPath)
+                let pbxProj = try generator.generate()
+
+                try pbxProj.expectFile(paths: ["Module", "Extension", "a.swift"], buildPhase: .sources)
+                try pbxProj.expectFile(paths: ["Module", "Model", "b.swift"], buildPhase: .sources)
+                try pbxProj.expectFile(paths: ["Module", "c.swift"], buildPhase: .sources)
+                try expectSingleParents(pbxProj)
+
+                let mainGroupChildren = try pbxProj.getMainGroup().children.map(\.nameOrPath)
+                try expect(mainGroupChildren.contains("Extension")) == false
+                try expect(mainGroupChildren.contains("Model")) == false
+            }
+
+            $0.it("generates a single parent for a group first referenced as a top level file source") {
+                let directories = """
+                Sources:
+                  - Pages:
+                    - a.swift
+                  - b.swift
+                """
+                try createDirectories(directories)
+
+                // The file source creates Pages at the top level before the directory source reparents it.
+                let fileTarget = Target(name: "A", type: .application, platform: .iOS, sources: ["Sources/Pages/a.swift"])
+                let directoryTarget = Target(name: "B", type: .application, platform: .iOS, sources: ["Sources"])
+                let project = Project(basePath: directoryPath, name: "Test", targets: [fileTarget, directoryTarget])
+
+                let pbxProj = try project.generatePbxProj()
+
+                try pbxProj.expectFile(paths: ["Sources", "Pages", "a.swift"], buildPhase: .sources)
+                try pbxProj.expectFile(paths: ["Sources", "b.swift"], buildPhase: .sources)
+                try expectSingleParents(pbxProj)
+
+                let mainGroupChildren = try pbxProj.getMainGroup().children.map(\.nameOrPath)
+                try expect(mainGroupChildren.contains("Sources/Pages")) == false
+            }
+
+            $0.it("keeps a subdirectory reachable when the base source excludes it and another source adds it") {
+                let directories = """
+                Module:
+                  - Resources:
+                    - a.json
+                  - b.swift
+                """
+                try createDirectories(directories)
+
+                // The excluded directory is skipped by its parent, then populated through a later source.
+                let target = Target(name: "Module", type: .framework, platform: .iOS, sources: [
+                    TargetSource(path: "../Module", excludes: ["Resources/**"]),
+                    TargetSource(path: "Resources", buildPhase: .resources),
+                ])
+                let project = Project(basePath: directoryPath + "Module", name: "Module", targets: [target])
+
+                let generator = PBXProjGenerator(project: project, projectDirectory: directoryPath)
+                let pbxProj = try generator.generate()
+
+                try pbxProj.expectFile(paths: ["Module", "b.swift"], buildPhase: .sources)
+                try pbxProj.expectFile(paths: ["Module/Resources", "a.json"], names: ["Resources", "a.json"], buildPhase: .resources)
+                try expectSingleParents(pbxProj)
+            }
+
             $0.it("generates synced folder") {
                 let directories = """
                 Sources:
@@ -121,6 +196,82 @@ class SourceGeneratorTests: XCTestCase {
 
                 try expect(syncedFolder.path) == "SubDir/Sources"
                 try expect([syncedFolder]) == pbxProj.nativeTargets.first?.fileSystemSynchronizedGroups
+            }
+
+            $0.it("anchors configFiles inside synced folders with a different projectDirectory") {
+                let directories = """
+                SubDir:
+                  Configs:
+                    - Debug.xcconfig
+                """
+                try createDirectories(directories)
+
+                let target = Target(
+                    name: "App",
+                    type: .application,
+                    platform: .iOS,
+                    configFiles: ["Debug": "Configs/Debug.xcconfig"],
+                    sources: [TargetSource(path: "Configs", type: .syncedFolder)]
+                )
+                let project = Project(basePath: directoryPath + "SubDir", name: "Test", targets: [target])
+
+                // the project generated above and below the spec, like with --project-root and --project
+                for projectDirectory in [directoryPath, directoryPath + "SubDir/Build"] {
+                    let pbxProj = try PBXProjGenerator(project: project, projectDirectory: projectDirectory).generate()
+                    let syncedFolder = try unwrap(pbxProj.fileSystemSynchronizedRootGroups.first)
+                    let config = try unwrap(pbxProj.nativeTargets.first?.buildConfigurationList?.buildConfigurations.first { $0.name == "Debug" })
+
+                    try expect(config.baseConfigurationAnchor === syncedFolder) == true
+                    try expect(config.baseConfigurationReferenceRelativePath) == "Debug.xcconfig"
+                    try expect(pbxProj.groups.contains { $0.path?.hasSuffix("Configs") == true }) == false
+                }
+            }
+
+            $0.it("doesn't treat configFiles in folders with an extension as synced when the type is implicit") {
+                let directories = """
+                Shared.d:
+                  - Debug.xcconfig
+                """
+                try createDirectories(directories)
+
+                // defaultSourceDirectoryType is syncedFolder, but a source path with an extension resolves to a file, not a synced folder
+                let target = Target(
+                    name: "App",
+                    type: .application,
+                    platform: .iOS,
+                    configFiles: ["Debug": "Shared.d/Debug.xcconfig"],
+                    sources: [TargetSource(path: "Shared.d")]
+                )
+                let project = Project(
+                    basePath: directoryPath,
+                    name: "Test",
+                    targets: [target],
+                    options: SpecOptions(defaultSourceDirectoryType: .syncedFolder)
+                )
+
+                let pbxProj = try project.generatePbxProj()
+                let config = try unwrap(pbxProj.nativeTargets.first?.buildConfigurationList?.buildConfigurations.first { $0.name == "Debug" })
+
+                // a file path isn't a synced folder, so the config is a regular file reference in a group
+                try expect(pbxProj.fileSystemSynchronizedRootGroups.isEmpty) == true
+                try expect(config.baseConfigurationAnchor).to.beNil()
+                try expect(pbxProj.fileReferences.filter { $0.path?.hasSuffix("Debug.xcconfig") == true }.allSatisfy { ref in
+                    pbxProj.groups.contains { $0.children.contains(ref) }
+                }) == true
+
+                // with an explicit syncedFolder type, a folder with an extension is synced and the config is anchored to it
+                let syncedTarget = Target(
+                    name: "App",
+                    type: .application,
+                    platform: .iOS,
+                    configFiles: ["Debug": "Shared.d/Debug.xcconfig"],
+                    sources: [TargetSource(path: "Shared.d", type: .syncedFolder)]
+                )
+                let syncedPbxProj = try Project(basePath: directoryPath, name: "Test", targets: [syncedTarget]).generatePbxProj()
+                let syncedFolder = try unwrap(syncedPbxProj.fileSystemSynchronizedRootGroups.first)
+                let syncedConfig = try unwrap(syncedPbxProj.nativeTargets.first?.buildConfigurationList?.buildConfigurations.first { $0.name == "Debug" })
+                try expect(syncedConfig.baseConfigurationAnchor === syncedFolder) == true
+                try expect(syncedConfig.baseConfigurationReferenceRelativePath) == "Debug.xcconfig"
             }
 
             $0.it("generates synced folder with explicitFolders") {
@@ -222,6 +373,33 @@ class SourceGeneratorTests: XCTestCase {
                 try expect(exceptions.contains("Generated/c.generated.swift")) == true
                 try expect(exceptions.contains("Generated/d.generated.swift")) == true
                 try expect(exceptions.contains("a.swift")) == false
+            }
+
+            $0.it("excludes .xcconfig from synced folder membership without listing .DS_Store") {
+                let directories = """
+                Sources:
+                  - a.swift
+                  - .DS_Store
+                  - config.xcconfig
+                  - Subfolder:
+                    - nested.xcconfig
+                """
+                try createDirectories(directories)
+
+                let source = TargetSource(path: "Sources", type: .syncedFolder)
+                let target = Target(name: "Test", type: .application, platform: .iOS, sources: [source])
+                let project = Project(basePath: directoryPath, name: "Test", targets: [target])
+
+                let pbxProj = try project.generatePbxProj()
+                let syncedFolder = try unwrap(pbxProj.getMainGroup().children.compactMap { $0 as? PBXFileSystemSynchronizedRootGroup }.first)
+
+                let exceptionSets = syncedFolder.exceptions?.compactMap { $0 as? PBXFileSystemSynchronizedBuildFileExceptionSet }
+                let exceptionSet = try unwrap(exceptionSets?.first)
+                let exceptions = try unwrap(exceptionSet.membershipExceptions)
+
+                try expect(exceptions.contains("config.xcconfig")) == true
+                try expect(exceptions.contains("Subfolder/nested.xcconfig")) == true
+                try expect(exceptions.contains(".DS_Store")) == false
             }
 
             $0.it("adds membership exceptions for nested synced folder with intermediate groups") {
@@ -329,6 +507,120 @@ class SourceGeneratorTests: XCTestCase {
                 try expect(syncedFolders.count) == 1
             }
 
+            $0.it("excludes xcconfig files from synced folder membership") {
+                let directories = """
+                Sources:
+                  - a.swift
+                  - Config.xcconfig
+                  - Icon.icon
+                """
+                try createDirectories(directories)
+                _ = try createFile(at: "Sources/README", content: "")
+
+                let source = TargetSource(path: "Sources", type: .syncedFolder)
+                let target = Target(name: "Test", type: .application, platform: .iOS, sources: [source])
+                let project = Project(basePath: directoryPath, name: "Test", targets: [target])
+
+                let pbxProj = try project.generatePbxProj()
+                let syncedFolders = try pbxProj.getMainGroup().children.compactMap { $0 as? PBXFileSystemSynchronizedRootGroup }
+                let syncedFolder = try unwrap(syncedFolders.first)
+
+                let exceptionSets = syncedFolder.exceptions?.compactMap { $0 as? PBXFileSystemSynchronizedBuildFileExceptionSet }
+                let exceptionSet = try unwrap(exceptionSets?.first)
+                let exceptions = try unwrap(exceptionSet.membershipExceptions)
+
+                try expect(exceptions.contains("Config.xcconfig")) == true
+                try expect(exceptions.contains("README")) == true
+                try expect(exceptions.contains("a.swift")) == false
+                try expect(exceptions.contains("Icon.icon")) == false
+            }
+
+            $0.it("excludes files without a build phase from synced folder membership") {
+                let directories = """
+                Sources:
+                  - a.swift
+                  - data.json
+                  - .gitkeep
+                  - Nested:
+                    - .gitkeep
+                """
+                try createDirectories(directories)
+                _ = try createFile(at: "Sources/LICENSE", content: "")
+                _ = try createFile(at: "Sources/Nested/README", content: "")
+
+                let source = TargetSource(path: "Sources", type: .syncedFolder)
+                let target = Target(name: "Test", type: .application, platform: .iOS, sources: [source])
+                let project = Project(basePath: directoryPath, name: "Test", targets: [target])
+
+                let pbxProj = try project.generatePbxProj()
+                let syncedFolders = try pbxProj.getMainGroup().children.compactMap { $0 as? PBXFileSystemSynchronizedRootGroup }
+                let syncedFolder = try unwrap(syncedFolders.first)
+
+                let exceptionSets = syncedFolder.exceptions?.compactMap { $0 as? PBXFileSystemSynchronizedBuildFileExceptionSet }
+                let exceptionSet = try unwrap(exceptionSets?.first)
+                let exceptions = try unwrap(exceptionSet.membershipExceptions)
+
+                // Xcode copies these into the bundle, while groups never add them to any build phase
+                try expect(exceptions.contains("LICENSE")) == true
+                try expect(exceptions.contains("Nested/README")) == true
+                try expect(exceptions.contains(".gitkeep")) == true
+                try expect(exceptions.contains("Nested/.gitkeep")) == true
+                try expect(exceptions.contains("a.swift")) == false
+                try expect(exceptions.contains("data.json")) == false
+            }
+
+            $0.it("excludes nested xcconfig files from synced folder membership") {
+                let directories = """
+                Sources:
+                  Nested:
+                    - a.swift
+                    - Config.xcconfig
+                """
+                try createDirectories(directories)
+
+                let source = TargetSource(path: "Sources", type: .syncedFolder)
+                let target = Target(name: "Test", type: .application, platform: .iOS, sources: [source])
+                let project = Project(basePath: directoryPath, name: "Test", targets: [target])
+
+                let pbxProj = try project.generatePbxProj()
+                let syncedFolders = try pbxProj.getMainGroup().children.compactMap { $0 as? PBXFileSystemSynchronizedRootGroup }
+                let syncedFolder = try unwrap(syncedFolders.first)
+
+                let exceptionSets = syncedFolder.exceptions?.compactMap { $0 as? PBXFileSystemSynchronizedBuildFileExceptionSet }
+                let exceptionSet = try unwrap(exceptionSets?.first)
+                let exceptions = try unwrap(exceptionSet.membershipExceptions)
+
+                try expect(exceptions.contains("Nested/Config.xcconfig")) == true
+                try expect(exceptions.contains("Nested/a.swift")) == false
+            }
+
+            $0.it("lists .orig files but not .DS_Store in synced folder membership exceptions") {
+               let directories = """
+               Sources:
+                 - a.swift
+                 - .DS_Store
+                 - a.swift.orig
+                 - Nested:
+                   - .DS_Store
+                   - b.swift
+               """
+               try createDirectories(directories)
+
+               let source = TargetSource(path: "Sources", type: .syncedFolder)
+               let target = Target(name: "Test", type: .application, platform: .iOS, sources: [source])
+               let project = Project(basePath: directoryPath, name: "Test", targets: [target])
+
+               let pbxProj = try project.generatePbxProj()
+               let syncedFolders = try pbxProj.getMainGroup().children.compactMap { $0 as? PBXFileSystemSynchronizedRootGroup }
+               let syncedFolder = try unwrap(syncedFolders.first)
+
+               let exceptionSets = try unwrap(syncedFolder.exceptions?.compactMap { $0 as? PBXFileSystemSynchronizedBuildFileExceptionSet })
+               let exceptionSet = try unwrap(exceptionSets.first)
+               let exceptions = try unwrap(exceptionSet.membershipExceptions)
+               try expect(exceptions.contains(".DS_Store")) == false
+               try expect(exceptions.contains("Nested/.DS_Store")) == false
+               try expect(exceptions.contains("a.swift.orig")) == true
+            }
             $0.it("supports includes for synced folders") {
                 let directories = """
                 Sources:
@@ -351,6 +643,118 @@ class SourceGeneratorTests: XCTestCase {
 
                 try expect(exceptions.contains("excluded.swift")) == true
                 try expect(exceptions.contains("included.swift")) == false
+            }
+
+            $0.it("adds destinationFilters as platform filters for synced folder files") {
+                let directories = """
+                Sources:
+                  - a.swift
+                  - excluded.swift
+                  - Nested:
+                    - b.swift
+                """
+                try createDirectories(directories)
+
+                let source = TargetSource(path: "Sources", excludes: ["excluded.swift"], type: .syncedFolder, destinationFilters: [.iOS])
+                let target = Target(name: "Test", type: .application, platform: .auto, supportedDestinations: [.iOS, .tvOS], sources: [source])
+                let project = Project(basePath: directoryPath, name: "Test", targets: [target])
+
+                let pbxProj = try project.generatePbxProj()
+                let syncedFolders = try pbxProj.getMainGroup().children.compactMap { $0 as? PBXFileSystemSynchronizedRootGroup }
+                let syncedFolder = try unwrap(syncedFolders.first)
+
+                let exceptionSet = try unwrap(syncedFolder.exceptions?.first as? PBXFileSystemSynchronizedBuildFileExceptionSet)
+                try expect(exceptionSet.membershipExceptions) == ["excluded.swift"]
+                try expect(exceptionSet.platformFiltersByRelativePath) == [
+                    "a.swift": ["ios"],
+                    "Nested/b.swift": ["ios"],
+                ]
+            }
+
+            $0.it("infers platform filters by path for synced folder files") {
+                let directories = """
+                Sources:
+                  - common.swift
+                  - File_tvOS.swift
+                  - iOS:
+                    - a.swift
+                """
+                try createDirectories(directories)
+
+                let source = TargetSource(path: "Sources", type: .syncedFolder, inferDestinationFiltersByPath: true)
+                let target = Target(name: "Test", type: .application, platform: .auto, supportedDestinations: [.iOS, .tvOS], sources: [source])
+                let project = Project(basePath: directoryPath, name: "Test", targets: [target])
+
+                let pbxProj = try project.generatePbxProj()
+                let syncedFolders = try pbxProj.getMainGroup().children.compactMap { $0 as? PBXFileSystemSynchronizedRootGroup }
+                let syncedFolder = try unwrap(syncedFolders.first)
+
+                let exceptionSet = try unwrap(syncedFolder.exceptions?.first as? PBXFileSystemSynchronizedBuildFileExceptionSet)
+                try expect(exceptionSet.membershipExceptions).to.beNil()
+                try expect(exceptionSet.platformFiltersByRelativePath) == [
+                    "File_tvOS.swift": ["tvos"],
+                    "iOS/a.swift": ["ios"],
+                ]
+            }
+
+            $0.it("adds platform filters for explicit folders as a single item") {
+                let directories = """
+                Sources:
+                  - a.swift
+                  - Bundle:
+                    - data.txt
+                    - Nested:
+                      - more.txt
+                """
+                try createDirectories(directories)
+
+                let source = TargetSource(path: "Sources", explicitFolders: ["Bundle"], type: .syncedFolder, destinationFilters: [.iOS])
+                let target = Target(name: "Test", type: .application, platform: .auto, supportedDestinations: [.iOS, .macOS], sources: [source])
+                let project = Project(basePath: directoryPath, name: "Test", targets: [target])
+
+                let pbxProj = try project.generatePbxProj()
+                let syncedFolders = try pbxProj.getMainGroup().children.compactMap { $0 as? PBXFileSystemSynchronizedRootGroup }
+                let syncedFolder = try unwrap(syncedFolders.first)
+
+                let exceptionSet = try unwrap(syncedFolder.exceptions?.first as? PBXFileSystemSynchronizedBuildFileExceptionSet)
+                try expect(exceptionSet.platformFiltersByRelativePath) == [
+                    "a.swift": ["ios"],
+                    "Bundle": ["ios"],
+                ]
+            }
+
+            $0.it("adds platform filters for localized files in the variant group form") {
+                let directories = """
+                Sources:
+                  - a.swift
+                  - excluded.swift
+                  - Resources:
+                    - en.lproj:
+                      - Localizable.strings
+                      - Excluded.strings
+                    - de.lproj:
+                      - Localizable.strings
+                      - Excluded.strings
+                """
+                try createDirectories(directories)
+
+                let source = TargetSource(path: "Sources", excludes: ["excluded.swift", "Resources/*.lproj/Excluded.strings"], type: .syncedFolder, destinationFilters: [.iOS])
+                let target = Target(name: "Test", type: .application, platform: .auto, supportedDestinations: [.iOS, .macOS], sources: [source])
+                let project = Project(basePath: directoryPath, name: "Test", targets: [target])
+
+                let pbxProj = try project.generatePbxProj()
+                let syncedFolders = try pbxProj.getMainGroup().children.compactMap { $0 as? PBXFileSystemSynchronizedRootGroup }
+                let syncedFolder = try unwrap(syncedFolders.first)
+
+                let exceptionSet = try unwrap(syncedFolder.exceptions?.first as? PBXFileSystemSynchronizedBuildFileExceptionSet)
+                try expect(exceptionSet.membershipExceptions) == [
+                    "/Localized: Resources/Excluded.strings",
+                    "excluded.swift",
+                ]
+                try expect(exceptionSet.platformFiltersByRelativePath) == [
+                    "a.swift": ["ios"],
+                    "/Localized: Resources/Localizable.strings": ["ios"],
+                ]
             }
 
             $0.it("merges explicitFolders for synced folders across targets") {
@@ -513,6 +917,92 @@ class SourceGeneratorTests: XCTestCase {
                 try expect(appGroup === testsGroup) == true
             }
 
+            $0.it("keeps the first custom parent for a synced folder shared by two targets") {
+                // Reproduces #1663: the same synced folder is referenced under different groups.
+                let directories = """
+                Sources:
+                  - Shared:
+                    - a.swift
+                AppOnly:
+                  - b.swift
+                """
+                try createDirectories(directories)
+
+                let app = Target(name: "App", type: .application, platform: .iOS, sources: [
+                    TargetSource(path: "Sources/Shared", group: "GroupA", type: .syncedFolder),
+                    TargetSource(path: "AppOnly"),
+                ])
+                let ext = Target(name: "Extension", type: .appExtension, platform: .iOS, sources: [
+                    TargetSource(path: "Sources/Shared", group: "GroupB", type: .syncedFolder),
+                ])
+                let project = Project(basePath: directoryPath, name: "Repro", targets: [app, ext], options: .init(createIntermediateGroups: false))
+                let pbxProj = try project.generatePbxProj()
+
+                let mainGroup = try pbxProj.getMainGroup()
+                let groupA = try unwrap(mainGroup.children.first { $0.nameOrPath == "GroupA" } as? PBXGroup)
+                let groupB = try unwrap(mainGroup.children.first { $0.nameOrPath == "GroupB" } as? PBXGroup)
+                let shared = try unwrap(groupA.children.first as? PBXFileSystemSynchronizedRootGroup)
+
+                try expect(groupA.children.filter { $0 === shared }.count) == 1
+                try expect(groupB.children.contains { $0 === shared }) == false
+                try expectSingleParents(pbxProj)
+
+                let appTarget = try unwrap(pbxProj.nativeTargets.first { $0.name == "App" })
+                let extTarget = try unwrap(pbxProj.nativeTargets.first { $0.name == "Extension" })
+                try expect(appTarget.fileSystemSynchronizedGroups?.first === shared) == true
+                try expect(extTarget.fileSystemSynchronizedGroups?.first === shared) == true
+            }
+
+            $0.it("keeps the first custom parent for a file shared by two targets") {
+                let directories = """
+                Sources:
+                  - a.swift
+                """
+                try createDirectories(directories)
+
+                let first = Target(name: "First", type: .application, platform: .iOS, sources: [
+                    TargetSource(path: "Sources/a.swift", group: "GroupA"),
+                ])
+                let second = Target(name: "Second", type: .application, platform: .iOS, sources: [
+                    TargetSource(path: "Sources/a.swift", group: "GroupB"),
+                ])
+                let project = Project(basePath: directoryPath, name: "Repro", targets: [first, second])
+                let pbxProj = try project.generatePbxProj()
+
+                let mainGroup = try pbxProj.getMainGroup()
+                let groupA = try unwrap(mainGroup.children.first { $0.nameOrPath == "GroupA" } as? PBXGroup)
+                let groupB = try unwrap(mainGroup.children.first { $0.nameOrPath == "GroupB" } as? PBXGroup)
+                let file = try unwrap(groupA.children.first)
+
+                try expect(groupB.children.contains { $0 === file }) == false
+                try expectSingleParents(pbxProj)
+            }
+
+            $0.it("keeps a group source under its custom parent when creating intermediate groups") {
+                let directories = """
+                Sources:
+                  - Shared:
+                    - a.swift
+                    - Nested:
+                      - b.swift
+                """
+                try createDirectories(directories)
+
+                let target = Target(name: "App", type: .application, platform: .iOS, sources: [
+                    TargetSource(path: "Sources/Shared", group: "GroupA"),
+                ])
+                let project = Project(basePath: directoryPath, name: "Test", targets: [target], options: .init(createIntermediateGroups: true))
+                let pbxProj = try project.generatePbxProj()
+
+                let mainGroup = try pbxProj.getMainGroup()
+                try expect(mainGroup.children.contains { $0.nameOrPath == "Sources" }) == false
+                let groupA = try unwrap(mainGroup.children.first { $0.nameOrPath == "GroupA" } as? PBXGroup)
+                let shared = try unwrap(groupA.children.first as? PBXGroup)
+                try expect(shared.path) == "Sources/Shared"
+                try expect(shared.children.contains { $0.nameOrPath == "Nested" }) == true
+                try expectSingleParents(pbxProj)
+            }
+
             $0.it("does not create duplicate group for configFiles inside synced folder") {
                 let directories = """
                 Sources:
@@ -539,6 +1029,55 @@ class SourceGeneratorTests: XCTestCase {
 
                 let syncedFolders = mainGroup.children.compactMap { $0 as? PBXFileSystemSynchronizedRootGroup }
                 try expect(syncedFolders.count) == 1
+            }
+
+            $0.it("anchors configFiles inside synced folders to the innermost synced folder") {
+                let directories = """
+                Configs:
+                  - project.xcconfig
+                  - Inner:
+                    - target.xcconfig
+                    - aggregate.xcconfig
+                """
+                try createDirectories(directories)
+
+                // the synced folders belong to other targets than the ones using the configs
+                let outerTarget = Target(name: "Outer", type: .framework, platform: .iOS, sources: [TargetSource(path: "Configs", type: .syncedFolder)])
+                let innerTarget = Target(name: "Inner", type: .framework, platform: .iOS, sources: [TargetSource(path: "Configs/Inner", type: .syncedFolder)])
+                let appTarget = Target(name: "App", type: .application, platform: .iOS, configFiles: ["Debug": "Configs/Inner/target.xcconfig"])
+                let aggregateTarget = AggregateTarget(name: "Aggregate", targets: ["App"], configFiles: ["Debug": "Configs/Inner/aggregate.xcconfig"])
+                let project = Project(
+                    basePath: directoryPath,
+                    name: "Test",
+                    targets: [appTarget, outerTarget, innerTarget],
+                    aggregateTargets: [aggregateTarget],
+                    configFiles: ["Debug": "Configs/project.xcconfig"]
+                )
+
+                let pbxProj = try project.generatePbxProj()
+                let outerFolder = try unwrap(pbxProj.fileSystemSynchronizedRootGroups.first { $0.path == "Configs" })
+                let innerFolder = try unwrap(pbxProj.fileSystemSynchronizedRootGroups.first { $0.path == "Configs/Inner" })
+                let projectConfig = try unwrap(pbxProj.rootObject?.buildConfigurationList.buildConfigurations.first { $0.name == "Debug" })
+                let targetConfig = try unwrap(pbxProj.nativeTargets.first { $0.name == "App" }?.buildConfigurationList?.buildConfigurations.first { $0.name == "Debug" })
+                let aggregateConfig = try unwrap(pbxProj.aggregateTargets.first?.buildConfigurationList?.buildConfigurations.first { $0.name == "Debug" })
+
+                try expect(projectConfig.baseConfigurationAnchor === outerFolder) == true
+                try expect(projectConfig.baseConfigurationReferenceRelativePath) == "project.xcconfig"
+                try expect(targetConfig.baseConfigurationAnchor === innerFolder) == true
+                try expect(targetConfig.baseConfigurationReferenceRelativePath) == "target.xcconfig"
+                try expect(aggregateConfig.baseConfigurationAnchor === innerFolder) == true
+                try expect(aggregateConfig.baseConfigurationReferenceRelativePath) == "aggregate.xcconfig"
+                try expect(pbxProj.fileReferences.contains { $0.path?.hasSuffix(".xcconfig") == true }) == false
+
+                // file references outside of any group got a random UUID, which changed the project on every generation
+                func writtenPbxProj() throws -> String {
+                    let projectPath = directoryPath + "Test.xcodeproj"
+                    try project.generateXcodeProject().write(path: projectPath, override: true)
+                    return try (projectPath + "project.pbxproj").read()
+                }
+                let writtenProject = try writtenPbxProj()
+                try expect(writtenProject.contains("TEMP_")) == false
+                try expect(try writtenPbxProj()) == writtenProject
             }
 
             $0.it("supports frameworks in sources") {
@@ -959,6 +1498,26 @@ class SourceGeneratorTests: XCTestCase {
                 try pbxProj.expectFile(paths: ["Sources", "F", "G", "h.swift"], buildPhase: .sources)
                 try pbxProj.expectFile(paths: ["..", "OtherDirectory", "C", "D", "e.swift"], names: [".", "OtherDirectory", "C", "D", "e.swift"], buildPhase: .sources)
                 try pbxProj.expectFile(paths: ["Sources/B", "b.swift"], names: ["B", "b.swift"], buildPhase: .sources)
+            }
+
+            $0.it("generates intermediate groups up to the file system root") {
+                try createDirectories("""
+                Sources:
+                  - a.swift
+                """)
+
+                let target = Target(name: "Test", type: .application, platform: .iOS, sources: [
+                    "Sources",
+                    "/usr/bin/env",
+                ])
+                let options = SpecOptions(createIntermediateGroups: true)
+                let basePath = directoryPath.absolute()
+                let project = Project(basePath: basePath, name: "Test", targets: [target], options: options)
+
+                let pbxProj = try project.generatePbxProj()
+                let rootPath = try Path("/").relativePath(from: basePath).string
+                try pbxProj.expectFile(paths: ["Sources", "a.swift"], buildPhase: .sources)
+                try pbxProj.expectFile(paths: [rootPath, "usr", "bin", "env"], names: ["/", "usr", "bin", "env"])
             }
 
             $0.it("generates intermediate groups with different projectDirectory") {

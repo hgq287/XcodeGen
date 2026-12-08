@@ -74,6 +74,13 @@ You can also use environment variables in your configuration file, by using `${S
 - [ ] **packages**: **[String: [Swift Package](#swift-package)]** - a map of Swift packages by name.
 - [ ] **projectReferences**: **[String: [Project Reference](#project-reference)]** - a map of project references by name
 
+XcodeGen prints a warning for any key in the spec that it doesn't recognize, for example `Unknown key "resources" in targets.App will be ignored`, so typos don't go unnoticed. Keys starting with `x-` are never warned about, so they can be used to hold things like YAML anchors:
+
+```yaml
+x-common-settings: &common-settings
+  SWIFT_VERSION: 6.0
+```
+
 ### Include
 
 One or more specs can be included in the project spec. This can be used to split your project spec into multiple files, for easier structuring or sharing between multiple specs. Included specs can also include other specs and so on.
@@ -141,6 +148,9 @@ Note that target names can also be changed by adding a `name` property to a targ
   - `xcode15_3`: Xcode 15.3
   - `xcode15_0`: Xcode 15.0
   - `xcode14_0`: Xcode 14.0
+- [ ] **projectFileFormat**: **String** - The file format the project is stored in, inside the `.xcodeproj`. By default this is set to `pbxproj`. Must be one of:
+  - `pbxproj`: The property list format, stored in `project.pbxproj`
+  - `xcproj`: **Experimental.** The JSON based format introduced in Xcode 27.2, stored in `project.xcproj`. Requires **projectFormat** `xcode27_0` or newer, which is the default with this format. Some project and target [attributes](#target) can't be stored in it and are left out.
 
 - [ ] **deploymentTarget**: **[[Platform](#platform): String]** - A project wide deployment target can be specified for each platform otherwise the default SDK version in Xcode will be used. This will be overridden by any custom build settings that set the deployment target eg `IPHONEOS_DEPLOYMENT_TARGET`. Target specific deployment targets can also be set with [Target](#target).deploymentTarget.
 - [ ] **disabledValidations**: **[String]** - A list of validations that can be disabled if they're too strict for your use case. By default this is set to an empty array. Currently these are the available options:
@@ -371,7 +381,7 @@ Settings are merged in the following order: `groups`, `base`, `configs` (simple 
 - [x] **type**: **[Product Type](#product-type)** - Product type of the target
 - [x] **platform**: **[Platform](#platform)** - Platform of the target
 - [ ] **supportedDestinations**: **[[Supported Destinations](#supported-destinations)]** - List of supported platform destinations for the target.
-- [ ] **deploymentTarget**: **String** - The deployment target (eg `9.2`). If this is not specified the value from the project set in [Options](#options)`.deploymentTarget.PLATFORM` will be used.
+- [ ] **deploymentTarget**: **String** or **[[Platform](#platform): String]** - The deployment target (eg `9.2`). For targets with multiple platforms or [supportedDestinations](#supported-destinations), this can be a map of platform to version (see [Supported Destinations](#supported-destinations)). If this is not specified the value from the project set in [Options](#options)`.deploymentTarget.PLATFORM` will be used.
 - [ ] **sources**: **[Sources](#sources)** - Source directories of the target
 - [ ] **configFiles**: **[Config Files](#config-files)** - `.xcconfig` files per config
 - [ ] **settings**: **[Settings](#settings)** - Target specific build settings. Default platform and product type settings will be applied first before any custom settings defined here. Other context dependant settings will be set automatically as well:
@@ -395,8 +405,8 @@ Settings are merged in the following order: `groups`, `base`, `configs` (simple 
 - [ ] **templateAttributes**: **[String: String]** - A list of attributes where each instance of `${attributeName}` within the templates listed in `templates` will be replaced with the value specified.
 - [ ] **transitivelyLinkDependencies**: **Bool** - If this is not specified the value from the project set in [Options](#options)`.transitivelyLinkDependencies` will be used.
 - [ ] **directlyEmbedCarthageDependencies**: **Bool** - If this is `true` Carthage framework dependencies will be embedded using an `Embed Frameworks` build phase instead of the `copy-frameworks` script. Defaults to `true` for all targets except iOS/tvOS/watchOS Applications.
-- [ ] **requiresObjCLinking**: **Bool** - If this is `true` any targets that link to this target will have `-ObjC` added to their `OTHER_LDFLAGS`. This is required if a static library has any categories or extensions on Objective-C code. See [this guide](https://pewpewthespells.com/blog/objc_linker_flags.html#objc) for more details. Defaults to `true` if `type` is `library.static`. If you are 100% sure you don't have categories or extensions on Objective-C code (pure Swift with no use of Foundation/UIKit) you can set this to `false`, otherwise it's best to leave it alone.
-- [ ] **onlyCopyFilesOnInstall**: **Bool** – If this is `true`, the `Embed Frameworks` and `Embed App Extensions` (if available) build phases will have the "Copy only when installing" chekbox checked. Defaults to `false`.
+- [ ] **requiresObjCLinking**: **Bool** - If this is `true` any targets that link to this target will have `-ObjC` added to their `OTHER_LDFLAGS`. This is required if a static library or framework has any categories or extensions on Objective-C code. See [this guide](https://pewpewthespells.com/blog/objc_linker_flags.html#objc) for more details. Defaults to `true` if `type` is `library.static` or `framework.static`, or if `type` is `framework` with `MACH_O_TYPE` set to `staticlib`. If you are 100% sure you don't have categories or extensions on Objective-C code (pure Swift with no use of Foundation/UIKit) you can set this to `false`, otherwise it's best to leave it alone. You may also need to set it to `false` if `-ObjC` causes duplicate symbol errors, for example when several static frameworks depend on the same Swift Package with Objective-C code (such as Firebase): `-ObjC` makes the linker load every Objective-C object file from each of them.
+- [ ] **onlyCopyFilesOnInstall**: **Bool** – If this is `true`, the `Embed Frameworks` and `Embed App Extensions` (if available) build phases will have the "Copy only when installing" checkbox checked. Defaults to `false`.
 - [ ] **buildToolPlugins**: **[[Build Tool Plug-ins](#build-tool-plug-ins)]** - Commands for the build system that run automatically *during* the build.
 - [ ] **preBuildScripts**: **[[Build Script](#build-script)]** - Build scripts that run *before* any other build phases
 - [ ] **postCompileScripts**: **[[Build Script](#build-script)]** - Build scripts that run after the Compile Sources phase
@@ -531,7 +541,7 @@ A source can be provided via a string (the path) or an object of the form:
 - [ ] **includes**: **[String]** - A list of global patterns in the same format as `excludes` representing the files to include. These rules are relative to `path` and _not the directory where `project.yml` resides_. If **excludes** is present and file conflicts with **includes**, **excludes** will override the **includes** behavior.
 - [ ] **explicitFolders**: **[String]** - Only valid for `syncedFolder` type. A list of global patterns in the same format as `excludes` to child folders that Xcode should treat as folder references.
 - [ ] **destinationFilters**: **[[Supported Destinations](#supported-destinations)]** - List of supported platform destinations the files should filter to. Defaults to all supported destinations.
-- [ ] **inferDestinationFiltersByPath**: **Bool** - This is a convenience filter that helps you to filter the files if their paths match these patterns `**/<supportedDestination>/*` or `*_<supportedDestination>.swift`. Note, if you use `destinationFilters` this flag will be ignored.
+- [ ] **inferDestinationFiltersByPath**: **Bool** - This is a convenience filter that helps you to filter the files if their paths match these patterns `**/<supportedDestination>/*` or `*_<supportedDestination>.swift`. Note, if you use `destinationFilters` this flag will be ignored. For `syncedFolder` sources, `destinationFilters` and `inferDestinationFiltersByPath` are resolved from the files present when the project is generated, so a file added to the folder later is built for all supported destinations until the project is regenerated.
 - [ ] **createIntermediateGroups**: **Bool** - This overrides the value in [Options](#options).
 - [ ] **optional**: **Bool** - Disable missing path check. Defaults to false.
 - [ ] **buildPhase**: **String** - This manually sets the build phase this file or files in this directory will be added to, otherwise XcodeGen will guess based on the file extension. Note that `Info.plist` files will never be added to any build phases, no matter what this setting is. Possible values are:
@@ -863,6 +873,7 @@ targets:
 - [ ] **script**: **String** - The script that will be run on each file. This or `compilerSpec` must be defined.
 - [ ] **compilerSpec**: **String**: A reference to a built in apple tool to run on each file. This is for advanced use and the the values for this must be checked. This or `script` must be defined.
 - [ ] **name**: **String** - The name of a build rule. Defaults to `Build Rule`
+- [ ] **inputFiles**: **[String]** - The list of input files
 - [ ] **outputFiles**: **[String]** - The list of output files
 - [ ] **outputFilesCompilerFlags**: **[String]** - The list of compiler flags to apply to the output files
 - [ ] **runOncePerArchitecture**: **Bool** - a boolean that indicates if this rule should run once per architecture. This defaults to true
@@ -878,6 +889,8 @@ targets:
       - filePattern: "*.txt"
         name: My Build Rule
         compilerSpec: com.apple.xcode.tools.swift.compiler
+        inputFiles:
+          - $(SRCROOT)/Input.txt
         outputFiles:
           - $(SRCROOT)/Generated.swift
         runOncePerArchitecture: false
@@ -1004,12 +1017,14 @@ Schemes allows for more control than the convenience [Target Scheme](#target-sch
 
 ### Build
 
-- [x] **targets**: **[String:String]** or **[String:[String]]** - A map of target names to build and which build types they should be enabled for. The build types can be `all`, `none`, or an array of the following types:
+- [x] **targets**: **[String:String]** or **[String:[String]]** - A map of target names to build and which build types they should be enabled for. The build types can be `all`, `none`, one of the following types, or an array of them:
 	- `run` or `running`
 	- `test` or `testing`
 	- `profile` or `profiling`
 	- `analyze` or `analyzing`
 	- `archive` or `archiving`
+
+  As a single string, `testing` enables `test` and `analyze`, and `indexing` enables `test`, `analyze` and `archive`.
 
 - [ ] **parallelizeBuild**: **Bool** - Whether or not your targets should be built in parallel. By default this is `true` if not set.
   - `true`: Build targets in parallel
@@ -1147,7 +1162,7 @@ Note that the path the gpx file will be prefixed according to the `schemePathPre
 ### Scheme Management
 - [ ] **shared**: **Bool** - indicates whether the scheme is shared
 - [ ] **orderHint**: **Int** - used by Xcode to sort the schemes
-- [ ] **isShown**: **Bool** - indicates whether the sheme is shown in the scheme list
+- [ ] **isShown**: **Bool** - indicates whether the scheme is shown in the scheme list
 
 ### Environment Variable
 

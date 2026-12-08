@@ -1,4 +1,5 @@
 import Foundation
+import JSONUtilities
 import Version
 
 public struct SpecValidationError: Error, CustomStringConvertible {
@@ -44,6 +45,9 @@ public struct SpecValidationError: Error, CustomStringConvertible {
         case invalidPluginPackageReference(plugin: String, package: String)
         case emptySourcePath(target: String)
         case invalidProjectFormat(String)
+        case invalidProjectFileFormat(String)
+        case unsupportedProjectFormatForProjectFileFormat(projectFormat: ProjectFormat, projectFileFormat: ProjectFileFormat)
+        case unknownKey(UnusedKey)
 
         public var description: String {
             switch self {
@@ -116,6 +120,18 @@ public struct SpecValidationError: Error, CustomStringConvertible {
             case let .invalidProjectFormat(projectFormat):
                 let validValues = ProjectFormat.allCases.map(\.rawValue).joined(separator: ", ")
                 return "Invalid projectFormat \(projectFormat.quoted). Valid values are: \(validValues)"
+            case let .invalidProjectFileFormat(projectFileFormat):
+                let validValues = ProjectFileFormat.allCases.map(\.rawValue).joined(separator: ", ")
+                return "Invalid projectFileFormat \(projectFileFormat.quoted). Valid values are: \(validValues)"
+            case let .unsupportedProjectFormatForProjectFileFormat(projectFormat, projectFileFormat):
+                let minimumProjectFormat = projectFileFormat.minimumProjectFormat?.rawValue ?? ""
+                return "projectFileFormat \(projectFileFormat.rawValue.quoted) requires projectFormat \(minimumProjectFormat) or newer, but projectFormat is \(projectFormat.rawValue.quoted)"
+            case let .unknownKey(unusedKey):
+                if unusedKey.path.isEmpty {
+                    return "Unknown key \(unusedKey.key.quoted) will be ignored"
+                } else {
+                    return "Unknown key \(unusedKey.key.quoted) in \(JSONPathComponent.format(unusedKey.path)) will be ignored"
+                }
             }
         }
     }

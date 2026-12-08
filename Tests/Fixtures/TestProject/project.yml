@@ -7,7 +7,7 @@ options:
   tabWidth: 2
   transitivelyLinkDependencies: true
   deploymentTarget:
-    watchOS: 4.0
+    watchOS: 9.0
   groupSortPosition: top
   preGenCommand: echo "This is a pre-gen command"
   postGenCommand: scripts/script.sh
@@ -46,7 +46,7 @@ breakpoints:
     column: 13
   - type: Exception
     scope: All
-    stopOnStype: Catch
+    stopOnStyle: Catch
     actions:
       - type: DebuggerCommand
         command: po $arg1
@@ -117,6 +117,8 @@ targets:
   App_iOS:
     type: application
     platform: iOS
+    configFiles:
+      Test Debug: SyncedParent/SyncedChild/SyncedChild.xcconfig
     attributes:
       ProvisioningStyle: Automatic
     sources:
@@ -257,6 +259,10 @@ targets:
       - path: App_supportedDestinations/Storyboards
         group: App_supportedDestinations
         destinationFilters: [iOS]
+      - path: App_supportedDestinations/SyncedSources
+        group: App_supportedDestinations
+        type: syncedFolder
+        inferDestinationFiltersByPath: true
     dependencies:
       - package: Swinject
         product: Swinject
@@ -265,7 +271,7 @@ targets:
   App_watchOS:
       type: application.watchapp2
       platform: watchOS
-      deploymentTarget: 4.0
+      deploymentTarget: 9.0
       sources:
         App_watchOS
       settings:
@@ -313,7 +319,7 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: com.project.App-macOS.Driver
       CODE_SIGN_ENTITLEMENTS: DriverKit Driver/Driver.entitlements
       SDKROOT: driverkit
-      DRIVERKIT_DEPLOYMENT_TARGET: 20.4
+      DRIVERKIT_DEPLOYMENT_TARGET: 21.0
     scheme: {}
     dependencies:
       - sdk: DriverKit.framework

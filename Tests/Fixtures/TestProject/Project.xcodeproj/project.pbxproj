@@ -838,7 +838,29 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				ExcludedFile.swift,
+				FeatureATests/__Snapshots__/.gitkeep,
+				FeatureBTests/__Snapshots__/.gitkeep,
 				Info.plist,
+				Resources/.gitkeep,
+			);
+			target = 0867B0DACEF28C11442DE8F7 /* App_iOS */;
+		};
+		9A8E6A7891C068692E5463B2 /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			platformFiltersByRelativePath = {
+				SyncedFile_iOS.swift = (
+					ios,
+				);
+				SyncedFile_tvOS.swift = (
+					tvos,
+				);
+			};
+			target = C0570E2FB50D830D8D423396 /* App_supportedDestinations */;
+		};
+		B4876FFD9E14AD228C192153 /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				SyncedChild.xcconfig,
 			);
 			target = 0867B0DACEF28C11442DE8F7 /* App_iOS */;
 		};
@@ -847,6 +869,9 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A2F1B5386E15A261AC8A4DEE /* SyncedChild */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				B4876FFD9E14AD228C192153 /* PBXFileSystemSynchronizedBuildFileExceptionSet */,
+			);
 			explicitFileTypes = {
 			};
 			explicitFolders = (
@@ -868,6 +893,19 @@
 				FeatureBTests,
 			);
 			path = SyncedFolder;
+			sourceTree = "<group>";
+		};
+		E55B4EB82638DF874A0308EC /* SyncedSources */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				9A8E6A7891C068692E5463B2 /* PBXFileSystemSynchronizedBuildFileExceptionSet */,
+			);
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			name = SyncedSources;
+			path = SyncedSources;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -1091,7 +1129,6 @@
 				4C7F5EB7D6F3E0E9B426AB4A /* Utilities */,
 				3FEA12CF227D41EF50E5C2DB /* Vendor */,
 				80C3A0E524EC1ABCB9149EA2 /* XPC Service */,
-				DAA7880242A9DE61E68026CC /* Folder */,
 				2E1E747C7BC434ADB80CC269 /* Headers */,
 				6B1603BA83AA0C7B94E45168 /* ResourceFolder */,
 				6BBE762F36D94AB6FFBFE834 /* SomeFile */,
@@ -1449,6 +1486,7 @@
 			children = (
 				85FEBB7D2103B020423407A2 /* Sources */,
 				69C61547C081D04364A5DE42 /* Storyboards */,
+				E55B4EB82638DF874A0308EC /* SyncedSources */,
 			);
 			path = App_supportedDestinations;
 			sourceTree = "<group>";
@@ -2281,6 +2319,9 @@
 			buildRules = (
 			);
 			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				E55B4EB82638DF874A0308EC /* SyncedSources */,
 			);
 			name = App_supportedDestinations;
 			packageProductDependencies = (
@@ -3422,7 +3463,7 @@
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 4.0;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
 			};
 			name = "Test Debug";
 		};
@@ -3505,7 +3546,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "DriverKit Driver/Driver.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
-				DRIVERKIT_DEPLOYMENT_TARGET = 20.4;
+				DRIVERKIT_DEPLOYMENT_TARGET = 21.0;
 				INFOPLIST_FILE = "DriverKit Driver/Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -3521,7 +3562,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "DriverKit Driver/Driver.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
-				DRIVERKIT_DEPLOYMENT_TARGET = 20.4;
+				DRIVERKIT_DEPLOYMENT_TARGET = 21.0;
 				INFOPLIST_FILE = "DriverKit Driver/Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -4074,7 +4115,7 @@
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 4.0;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
 			};
 			name = "Production Debug";
 		};
@@ -4236,7 +4277,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "DriverKit Driver/Driver.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
-				DRIVERKIT_DEPLOYMENT_TARGET = 20.4;
+				DRIVERKIT_DEPLOYMENT_TARGET = 21.0;
 				INFOPLIST_FILE = "DriverKit Driver/Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -4857,7 +4898,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "DriverKit Driver/Driver.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
-				DRIVERKIT_DEPLOYMENT_TARGET = 20.4;
+				DRIVERKIT_DEPLOYMENT_TARGET = 21.0;
 				INFOPLIST_FILE = "DriverKit Driver/Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -5567,6 +5608,8 @@
 		};
 		7931F229200F89B8CDC8A5E3 /* Test Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReferenceAnchor = A2F1B5386E15A261AC8A4DEE /* SyncedChild */;
+			baseConfigurationReferenceRelativePath = SyncedChild.xcconfig;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
@@ -5609,7 +5652,7 @@
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 4.0;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
 			};
 			name = "Staging Release";
 		};
@@ -6570,7 +6613,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "DriverKit Driver/Driver.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
-				DRIVERKIT_DEPLOYMENT_TARGET = 20.4;
+				DRIVERKIT_DEPLOYMENT_TARGET = 21.0;
 				INFOPLIST_FILE = "DriverKit Driver/Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -6589,7 +6632,7 @@
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 4.0;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
 			};
 			name = "Production Release";
 		};
@@ -6841,7 +6884,7 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
-				WATCHOS_DEPLOYMENT_TARGET = 4.0;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
 			};
 			name = "Production Debug";
 		};
@@ -7157,7 +7200,7 @@
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
-				WATCHOS_DEPLOYMENT_TARGET = 4.0;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
 			};
 			name = "Production Release";
 		};
@@ -7169,7 +7212,7 @@
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 4.0;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
 			};
 			name = "Staging Debug";
 		};
@@ -7240,7 +7283,7 @@
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
-				WATCHOS_DEPLOYMENT_TARGET = 4.0;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
 			};
 			name = "Test Release";
 		};
@@ -7462,7 +7505,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "DriverKit Driver/Driver.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
-				DRIVERKIT_DEPLOYMENT_TARGET = 20.4;
+				DRIVERKIT_DEPLOYMENT_TARGET = 21.0;
 				INFOPLIST_FILE = "DriverKit Driver/Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -7770,7 +7813,7 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
-				WATCHOS_DEPLOYMENT_TARGET = 4.0;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
 			};
 			name = "Staging Debug";
 		};
@@ -8043,7 +8086,7 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
-				WATCHOS_DEPLOYMENT_TARGET = 4.0;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
 			};
 			name = "Test Debug";
 		};
@@ -8182,7 +8225,7 @@
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 4.0;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
 			};
 			name = "Test Release";
 		};
@@ -8358,7 +8401,7 @@
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
-				WATCHOS_DEPLOYMENT_TARGET = 4.0;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
 			};
 			name = "Staging Release";
 		};

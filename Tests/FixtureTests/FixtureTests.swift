@@ -21,6 +21,9 @@ class FixtureTests: XCTestCase {
             $0.it("generates SPM Project") {
                 try generateXcodeProject(specPath: fixturePath + "SPM/project.yml")
             }
+            $0.it("generates xcproj Project") {
+                try generateXcodeProject(specPath: fixturePath + "XCProjProject/project.yml")
+            }
         }
     }
 }
@@ -30,6 +33,7 @@ private func generateXcodeProject(specPath: Path, file: String = #file, line: In
     let generator = ProjectGenerator(project: project)
     let writer = FileWriter(project: project)
     let xcodeProject = try generator.generateXcodeProject(userName: "someUser")
+    try expectSingleParents(xcodeProject.pbxproj, file: file, line: line)
     try writer.writeXcodeProject(xcodeProject)
     try writer.writePlists()
 }

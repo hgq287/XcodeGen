@@ -27,6 +27,7 @@ public class PBXProjGenerator {
     var carthageFrameworksByPlatform: [String: Set<PBXFileElement>] = [:]
     var frameworkFiles: [PBXFileElement] = []
     var bundleFiles: [PBXFileElement] = []
+    private var syncedFolderBaseConfigurations: [(buildConfig: XCBuildConfiguration, path: Path)] = []
 
     var generated = false
 
@@ -61,18 +62,13 @@ public class PBXProjGenerator {
 
         let buildConfigs: [XCBuildConfiguration] = project.configs.map { config in
             let buildSettings = project.getProjectBuildSettings(config: config)
-            var baseConfiguration: PBXFileReference?
-            if let configPath = project.configFiles[config.name],
-                let fileReference = sourceGenerator.getContainedFileReference(path: project.basePath + configPath) as? PBXFileReference {
-                baseConfiguration = fileReference
-            }
             let buildConfig = addObject(
                 XCBuildConfiguration(
                     name: config.name,
                     buildSettings: buildSettings
                 )
             )
-            buildConfig.baseConfiguration = baseConfiguration
+            setBaseConfiguration(project.configFiles[config.name], for: buildConfig)
             return buildConfig
         }
 
@@ -327,6 +323,7 @@ public class PBXProjGenerator {
         pbxProject.targets = orderedNativeTargets + orderedAggregateTargets
         pbxProject.attributes = projectAttributes
         pbxProject.targetAttributes = generateTargetAttributes()
+        resolveSyncedFolderBaseConfigurations()
         return pbxProj
     }
 
@@ -338,15 +335,11 @@ public class PBXProjGenerator {
 
             let buildSettings = project.getBuildSettings(settings: target.settings, config: config)
 
-            var baseConfiguration: PBXFileReference?
-            if let configPath = target.configFiles[config.name] {
-                baseConfiguration = sourceGenerator.getContainedFileReference(path: project.basePath + configPath) as? PBXFileReference
-            }
             let buildConfig = XCBuildConfiguration(
                 name: config.name,
-                baseConfiguration: baseConfiguration,
                 buildSettings: buildSettings
             )
+            setBaseConfiguration(target.configFiles[config.name], for: buildConfig)
             return addObject(buildConfig)
         }
 
@@ -486,7 +479,7 @@ public class PBXProjGenerator {
         let settings = Settings(buildSettings: buildSettings, configSettings: [:], groups: [])
         let deploymentTargetString = buildSettings[platform.deploymentTargetSetting]?.stringValue
         let deploymentTarget = deploymentTargetString == nil ? nil : try Version.parse(deploymentTargetString!)
-        let requiresObjCLinking = buildSettings["OTHER_LDFLAGS"]?.stringValue?.contains("-ObjC") ?? (productType == .staticLibrary)
+        let requiresObjCLinking = buildSettings["OTHER_LDFLAGS"]?.stringValue?.contains("-ObjC")
         let dependencyTarget = Target(
             name: targetObject.name,
             type: productType,
@@ -533,6 +526,29 @@ public class PBXProjGenerator {
             files: buildPhaseFiles
         )
         return addObject(copyFilesBuildPhase)
+    }
+
+    /// Sets the base xcconfig of a build configuration. Files inside synced folders are resolved once all synced folders have been generated
+    private func setBaseConfiguration(_ configPath: String?, for buildConfig: XCBuildConfiguration) {
+        guard let configPath else { return }
+        let path = project.basePath + configPath
+        if sourceGenerator.isInsideSyncedFolder(path: path) {
+            syncedFolderBaseConfigurations.append((buildConfig, path))
+        } else {
+            buildConfig.baseConfiguration = sourceGenerator.getContainedFileReference(path: path) as? PBXFileReference
+        }
+    }
+
+    /// Anchors base xcconfigs inside synced folders to their synced folder, like Xcode does, instead of creating file references outside of any group
+    private func resolveSyncedFolderBaseConfigurations() {
+        for (buildConfig, path) in syncedFolderBaseConfigurations {
+            if let anchor = sourceGenerator.syncedFolderAnchor(for: path) {
+                buildConfig.baseConfigurationAnchor = anchor.group
+                buildConfig.baseConfigurationReferenceRelativePath = anchor.relativePath
+            } else {
+                buildConfig.baseConfiguration = sourceGenerator.getContainedFileReference(path: path) as? PBXFileReference
+            }
+        }
     }
 
     func generateTargetAttributes() -> [PBXTarget: [String: ProjectAttribute]] {
@@ -749,7 +765,7 @@ public class PBXProjGenerator {
                 targetFrameworkBuildFiles.append(buildFile)
 
                 if !anyDependencyRequiresObjCLinking
-                    && dependencyTarget.requiresObjCLinking ?? (dependencyTarget.type == .staticLibrary) {
+                    && dependencyTarget.requiresObjCLinking ?? (dependencyLinkage == .static) {
                     anyDependencyRequiresObjCLinking = true
                 }
             }
@@ -1319,6 +1335,7 @@ public class PBXProjGenerator {
                     filePatterns: buildRule.fileType.pattern,
                     name: buildRule.name ?? "Build Rule",
                     outputFiles: buildRule.outputFiles,
+                    inputFiles: buildRule.inputFiles,
                     outputFilesCompilerFlags: buildRule.outputFilesCompilerFlags,
                     script: buildRule.action.script,
                     runOncePerArchitecture: buildRule.runOncePerArchitecture
@@ -1426,16 +1443,11 @@ public class PBXProjGenerator {
                 }
             }
 
-            var baseConfiguration: PBXFileReference?
-            if let configPath = target.configFiles[config.name],
-                let fileReference = sourceGenerator.getContainedFileReference(path: project.basePath + configPath) as? PBXFileReference {
-                baseConfiguration = fileReference
-            }
             let buildConfig = XCBuildConfiguration(
                 name: config.name,
                 buildSettings: buildSettings
             )
-            buildConfig.baseConfiguration = baseConfiguration
+            setBaseConfiguration(target.configFiles[config.name], for: buildConfig)
             return addObject(buildConfig)
         }
 
@@ -1491,8 +1503,8 @@ public class PBXProjGenerator {
         }) else { return }
 
         var exceptions: Set<String> = Set(
-            sourceGenerator.syncedFolderExceptions(for: targetSource, at: syncedPath)
-                .compactMap { try? $0.relativePath(from: syncedPath).string }
+            sourceGenerator.syncedFolderExceptions(for: targetSource, at: syncedPath, targetType: target.type)
+                .compactMap { sourceGenerator.syncedFolderExceptionKey(for: $0, in: syncedPath) }
         )
 
         for infoPlistPath in Set(infoPlistFiles.values) {
@@ -1503,15 +1515,19 @@ public class PBXProjGenerator {
             }
         }
 
-        guard !exceptions.isEmpty else { return }
+        let platformFilters = sourceGenerator.syncedFolderPlatformFilters(for: targetSource, at: syncedPath)
+            .filter { !exceptions.contains($0.key) }
+
+        guard !exceptions.isEmpty || !platformFilters.isEmpty else { return }
 
         let exceptionSet = PBXFileSystemSynchronizedBuildFileExceptionSet(
             target: targetObject,
-            membershipExceptions: exceptions.sorted(),
+            membershipExceptions: exceptions.isEmpty ? nil : exceptions.sorted(),
             publicHeaders: nil,
             privateHeaders: nil,
             additionalCompilerFlagsByRelativePath: nil,
-            attributesByRelativePath: nil
+            attributesByRelativePath: nil,
+            platformFiltersByRelativePath: platformFilters.isEmpty ? nil : platformFilters
         )
         addObject(exceptionSet)
         syncedGroup.exceptions = (syncedGroup.exceptions ?? []) + [exceptionSet]
